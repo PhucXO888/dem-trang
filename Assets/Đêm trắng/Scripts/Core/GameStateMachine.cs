@@ -2,8 +2,9 @@ using UnityEngine;
 
 /// <summary>
 /// Máy trạng thái vòng lặp ngày/đêm — "cột sống" của game.
-/// Gắn lên GameObject rỗng tên "GameManager" trong Scene.
-/// Người 1 (Gameplay Lead) sở hữu file này.
+/// Tự động pause Time.timeScale ở pha chờ người chơi (Morning / Summary)
+/// và khi nhân vật An chết. Phát EventBus.PauseChanged để UI/Audio bắt sự kiện.
+/// Gắn lên GameObject rỗng tên "Game manager" trong Scene.
 /// </summary>
 public class GameStateMachine : MonoBehaviour
 {
@@ -36,10 +37,28 @@ public class GameStateMachine : MonoBehaviour
     /// <summary>True khi đang ở màn hình tạm dừng (Lập kế hoạch / Tổng kết).</summary>
     public bool IsPausedScreen => CurrentPhase == GamePhase.Morning || CurrentPhase == GamePhase.Summary;
 
+    /// <summary>True khi An đã chết và game đang tạm dừng chờ hồi sinh/tải lại.</summary>
+    public bool IsPlayerDead { get; private set; }
+
     private void Awake()
     {
         if (Instance != null && Instance != this) { Destroy(gameObject); return; }
         Instance = this;
+
+        // Giữ GameManager xuyên scene: MainMenu -> Village -> Ending
+        DontDestroyOnLoad(gameObject);
+    }
+
+    private void OnEnable()
+    {
+        EventBus.PlayerDied += HandlePlayerDied;
+        EventBus.HealthChanged += HandleHealthChanged;
+    }
+
+    private void OnDisable()
+    {
+        EventBus.PlayerDied -= HandlePlayerDied;
+        EventBus.HealthChanged -= HandleHealthChanged;
     }
 
     private void Start()
@@ -52,13 +71,19 @@ public class GameStateMachine : MonoBehaviour
     {
         Started = true;
         CurrentDay = 1;
+        IsPlayerDead = false;
         EnterPhase(GamePhase.Morning);
     }
 
-    /// <summary>Chuyển sang pha kế tiếp. Dùng cho màn hình chờ người chơi bấm nút.</summary>
+    /// <summary>
+    /// Chuyển sang pha kế tiếp. Chỉ cho phép khi đang ở pha chờ người chơi
+    /// (PhaseTimeRemaining == 0) và An chưa chết.
+    /// </summary>
     public void AdvancePhase()
     {
         if (!Started) return;
+        if (IsPlayerDead) return;
+        if (PhaseTimeRemaining > 0f) return;
 
         if (CurrentPhase == GamePhase.Summary) CurrentDay++;
 
@@ -96,12 +121,43 @@ public class GameStateMachine : MonoBehaviour
         CurrentPhase = next;
         PhaseTimeRemaining = DurationOf(next);
 
+        ApplyTimeScaleForCurrentState();
         EventBus.RaisePhaseChanged(old, next, CurrentDay);
+    }
+
+    /// <summary>
+    /// Đồng bộ Time.timeScale và phát EventBus.PauseChanged theo trạng thái hiện tại:
+    /// pause nếu đang ở Morning/Summary hoặc An đã chết.
+    /// </summary>
+    private void ApplyTimeScaleForCurrentState()
+    {
+        bool shouldPause = IsPausedScreen || IsPlayerDead;
+        Time.timeScale = shouldPause ? 0f : 1f;
+        EventBus.RaisePauseChanged(shouldPause);
+    }
+
+    private void HandlePlayerDied()
+    {
+        if (IsPlayerDead) return;
+
+        IsPlayerDead = true;
+        ApplyTimeScaleForCurrentState();
+    }
+
+    private void HandleHealthChanged(float current, float max)
+    {
+        // Nếu An vừa được hồi sinh (HP > 0) thì tự mở khóa game
+        if (IsPlayerDead && current > 0f)
+        {
+            IsPlayerDead = false;
+            ApplyTimeScaleForCurrentState();
+        }
     }
 
     private void Update()
     {
         if (!Started) return;
+        if (IsPlayerDead) return;
         if (PhaseTimeRemaining <= 0f) return; // pha chờ người chơi -> không đếm
 
         PhaseTimeRemaining -= Time.deltaTime;
@@ -115,6 +171,11 @@ public class GameStateMachine : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (Instance == this) Instance = null;
+        if (Instance == this)
+        {
+            Instance = null;
+            // Tránh kẹt Editor/Game ở trạng thái pause khi Scene/Manager bị hủy
+            Time.timeScale = 1f;
+        }
     }
 }

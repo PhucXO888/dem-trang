@@ -1,141 +1,221 @@
 using UnityEngine;
 
 /// <summary>
-/// Quản lý thể lực (Stamina) của một thực thể (An, NPC, lính...).
-/// - Tiêu hao khi gọi DrainForSprint() mỗi frame đang chạy.
-/// - Tự động hồi phục sau một khoảng chờ (regenDelay).
-/// - Khi kiệt sức: khóa sprint, phải hồi đủ ngưỡng VÀ thả phím Shift mới chạy tiếp.
-/// - Phát EventBus.StaminaChanged mỗi khi giá trị thay đổi.
+/// Quản lý thể lực (Stamina) của nhân vật An.
+/// Hỗ trợ cả luồng điều khiển cũ (Tick) và luồng hiện tại
+/// (NotifySprintHeld + DrainForSprint + IsSprintLocked) để tương thích với
+/// PlayerController, DebugStaminaBar và PlayerSaveHandler.
 /// </summary>
 public class StaminaSystem : MonoBehaviour
 {
-    [Header("Giá trị")]
+    [Header("Giá trị cơ bản")]
     [Tooltip("Thể lực tối đa.")]
-    [Min(1f)][SerializeField] private float maxStamina = 100f;
+    [Min(1f)]
+    [SerializeField] private float maxStamina = 100f;
 
-    [Tooltip("Thể lực hiện tại. Chỉ nên xem trong Inspector khi Play; code khác đọc qua CurrentStamina.")]
-    [SerializeField] private float currentStamina = 100f;
-
-    [Header("Tiêu hao khi chạy")]
-    [Tooltip("Lượng thể lực tiêu hao mỗi giây khi đang chạy nhanh.")]
-    [Min(0f)][SerializeField] private float drainRate = 18f;
+    [Header("Tiêu hao khi chạy nhanh")]
+    [Tooltip("Lượng Stamina tiêu hao mỗi giây khi đang chạy nhanh (Shift).")]
+    [Min(0f)]
+    [SerializeField] private float sprintCostPerSecond = 15f;
 
     [Header("Hồi phục")]
-    [Tooltip("Lượng thể lực hồi mỗi giây khi không chạy.")]
-    [Min(0f)][SerializeField] private float regenRate = 15f;
+    [Tooltip("Lượng Stamina hồi mỗi giây khi không chạy.")]
+    [Min(0f)]
+    [SerializeField] private float regenPerSecond = 20f;
 
-    [Tooltip("Thời gian chờ (giây) sau khi ngừng chạy trước khi bắt đầu hồi phục.")]
-    [Min(0f)][SerializeField] private float regenDelay = 1f;
+    [Tooltip("Thời gian chờ (giây) sau khi ngừng chạy trước khi bắt đầu hồi Stamina.")]
+    [Min(0f)]
+    [SerializeField] private float regenDelay = 1f;
 
-    [Header("Chống kiệt sức liên tục")]
-    [Tooltip("Sau khi kiệt sức, phải hồi tới ngưỡng này VÀ thả Shift mới được chạy tiếp.")]
-    [Min(0f)][SerializeField] private float minStaminaToStartSprint = 10f;
+    [Header("Cơ chế kiệt sức")]
+    [Tooltip("Khi Stamina về 0, phải hồi tới ngưỡng này mới được chạy tiếp.")]
+    [Min(0f)]
+    [SerializeField] private float exhaustedRecoveryThreshold = 15f;
 
+    // Trạng thái runtime
+    private float _currentStamina;
     private float _regenDelayTimer;
-    private bool _sprintLocked;
+    private bool _isSprintLocked;
+    private bool _isSprintHeld;
 
-    public float CurrentStamina => currentStamina;
+    /// <summary>Stamina hiện tại.</summary>
+    public float CurrentStamina => _currentStamina;
+
+    /// <summary>Stamina tối đa.</summary>
     public float MaxStamina => maxStamina;
-    public bool CanSprint => !_sprintLocked && currentStamina > 0f;
-    public bool IsSprintLocked => _sprintLocked;
+
+    /// <summary>Tỷ lệ Stamina hiện tại trong khoảng 0..1 (tiện cho UI progress bar).</summary>
+    public float NormalizedStamina => maxStamina > 0f ? Mathf.Clamp01(_currentStamina / maxStamina) : 0f;
+
+    /// <summary>True nếu đang bị khóa chạy nhanh do kiệt sức.</summary>
+    public bool IsSprintLocked => _isSprintLocked;
+
+    /// <summary>Tương thích với code cũ: kiểm tra có thể chạy nhanh hay không.</summary>
+    public bool CanSprint => !_isSprintLocked && _currentStamina > 0f;
+
+    /// <summary>Tương thích với code cũ: trạng thái kiệt sức.</summary>
+    public bool IsExhausted => _isSprintLocked;
 
     private void Awake()
     {
-        if (maxStamina < 1f) maxStamina = 100f;
-        currentStamina = Mathf.Clamp(currentStamina, 0f, maxStamina);
+        _currentStamina = maxStamina;
+        _regenDelayTimer = 0f;
+        _isSprintLocked = false;
+        _isSprintHeld = false;
     }
 
     private void Start()
     {
-        EventBus.RaiseStaminaChanged(currentStamina, maxStamina);
+        RaiseStaminaChanged();
     }
 
     private void Update()
     {
+        // Hồi phục Stamina theo thời gian khi không giữ chạy nhanh
+        if (_isSprintHeld) return;
+
         if (_regenDelayTimer > 0f)
         {
             _regenDelayTimer -= Time.deltaTime;
             return;
         }
 
-        if (currentStamina >= maxStamina) return;
-        if (regenRate <= 0f) return;
+        if (_currentStamina < maxStamina)
+        {
+            float before = _currentStamina;
+            _currentStamina = Mathf.Min(maxStamina, _currentStamina + regenPerSecond * Time.deltaTime);
 
-        float newValue = Mathf.Min(maxStamina, currentStamina + regenRate * Time.deltaTime);
-        ApplyValue(newValue);
+            if (_isSprintLocked && _currentStamina >= exhaustedRecoveryThreshold)
+                _isSprintLocked = false;
+
+            if (!Mathf.Approximately(before, _currentStamina))
+                RaiseStaminaChanged();
+        }
     }
 
     /// <summary>
-    /// Gọi mỗi frame khi nhân vật đang chạy nhanh.
+    /// Được PlayerController gọi mỗi frame để báo trạng thái giữ phím chạy nhanh (Shift).
     /// </summary>
-    public void DrainForSprint(float deltaTime)
+    public void NotifySprintHeld(bool sprintHeld = true)
     {
-        if (drainRate <= 0f || currentStamina <= 0f) return;
+        // Khi vừa nhả phím Shift thì bắt đầu tính thời gian chờ hồi Stamina
+        if (_isSprintHeld && !sprintHeld)
+        {
+            _regenDelayTimer = regenDelay;
+        }
 
-        _regenDelayTimer = regenDelay;
-
-        float newValue = Mathf.Max(0f, currentStamina - drainRate * deltaTime);
-        ApplyValue(newValue);
-
-        if (currentStamina <= 0f)
-            _sprintLocked = true;
+        _isSprintHeld = sprintHeld;
     }
 
     /// <summary>
-    /// Gọi mỗi frame từ PlayerController để báo phím Shift có đang được giữ không.
-    /// Nếu đang bị khóa sprint và người chơi ĐÃ THẢ Shift (isHeld == false) 
-    /// và stamina đã hồi đủ ngưỡng -> mở khóa sprint.
+    /// Trừ Stamina khi đang chạy nhanh.
+    /// Trả về true nếu vẫn còn Stamina để tiếp tục chạy, false nếu đã cạn/khóa.
     /// </summary>
-    public void NotifySprintHeld(bool isHeld)
+    public bool DrainForSprint(float deltaTime = -1f)
     {
-        if (!_sprintLocked) return;
+        if (deltaTime < 0f) deltaTime = Time.deltaTime;
+        if (deltaTime <= 0f) return CanSprint;
+        if (_isSprintLocked) return false;
 
-        // Chỉ mở khóa khi: (1) stamina đủ ngưỡng, (2) người chơi đã thả Shift
-        if (!isHeld && currentStamina >= minStaminaToStartSprint)
-            _sprintLocked = false;
-    }
-
-    public bool Consume(float amount)
-    {
-        if (amount <= 0f) return true;
-
-        bool enough = currentStamina >= amount;
         _regenDelayTimer = regenDelay;
+        ConsumeInternal(sprintCostPerSecond * deltaTime);
 
-        float newValue = Mathf.Max(0f, currentStamina - amount);
-        ApplyValue(newValue);
-
-        if (currentStamina <= 0f)
-            _sprintLocked = true;
-
-        return enough;
+        return CanSprint;
     }
 
-    public void Restore(float amount)
+    /// <summary>
+    /// Tương thích với phiên bản trước: cập nhật tiêu hao/hồi phục theo frame.
+    /// </summary>
+    public void Tick(float deltaTime, bool isSprinting)
+    {
+        if (deltaTime <= 0f) return;
+
+        if (isSprinting)
+        {
+            _isSprintHeld = true;
+            DrainForSprint(deltaTime);
+        }
+        else
+        {
+            if (_isSprintHeld)
+            {
+                _isSprintHeld = false;
+                _regenDelayTimer = regenDelay;
+            }
+        }
+    }
+
+    private void ConsumeInternal(float amount)
     {
         if (amount <= 0f) return;
-        ApplyValue(Mathf.Min(maxStamina, currentStamina + amount));
+
+        float before = _currentStamina;
+        _currentStamina = Mathf.Max(0f, _currentStamina - amount);
+
+        if (_currentStamina <= 0f)
+        {
+            _currentStamina = 0f;
+            _isSprintLocked = true;
+        }
+
+        if (!Mathf.Approximately(before, _currentStamina))
+            RaiseStaminaChanged();
     }
 
-    public void SetCurrent(float value)
+    // ==================== API CÔNG KHAI ====================
+
+    /// <summary>Gán trực tiếp Stamina (dùng cho Save System / Checkpoint).</summary>
+    public void SetStamina(float value)
     {
-        ApplyValue(Mathf.Clamp(value, 0f, maxStamina));
+        _currentStamina = Mathf.Clamp(value, 0f, maxStamina);
+        _isSprintLocked = _currentStamina <= 0f;
+        _regenDelayTimer = 0f;
+        RaiseStaminaChanged();
     }
 
-    private void ApplyValue(float newValue)
+    /// <summary>Hồi thêm Stamina (vật phẩm, trạm nghỉ...).</summary>
+    public void RestoreStamina(float amount)
     {
-        newValue = Mathf.Clamp(newValue, 0f, maxStamina);
-        if (Mathf.Approximately(newValue, currentStamina)) return;
+        if (amount <= 0f) return;
 
-        currentStamina = newValue;
-        EventBus.RaiseStaminaChanged(currentStamina, maxStamina);
+        float before = _currentStamina;
+        _currentStamina = Mathf.Min(maxStamina, _currentStamina + amount);
+
+        if (_isSprintLocked && _currentStamina >= exhaustedRecoveryThreshold)
+            _isSprintLocked = false;
+
+        if (!Mathf.Approximately(before, _currentStamina))
+            RaiseStaminaChanged();
+    }
+
+    /// <summary>Hồi đầy Stamina ngay lập tức.</summary>
+    public void RestoreFull()
+    {
+        SetStamina(maxStamina);
+    }
+
+    /// <summary>Tiêu hao Stamina thủ công.</summary>
+    public bool TryConsume(float amount)
+    {
+        if (amount <= 0f) return true;
+        if (_currentStamina < amount) return false;
+
+        ConsumeInternal(amount);
+        return true;
+    }
+
+    private void RaiseStaminaChanged()
+    {
+        EventBus.RaiseStaminaChanged(_currentStamina, maxStamina);
     }
 
     private void OnValidate()
     {
         if (maxStamina < 1f) maxStamina = 1f;
-        if (minStaminaToStartSprint < 0f) minStaminaToStartSprint = 0f;
-        if (minStaminaToStartSprint > maxStamina) minStaminaToStartSprint = maxStamina;
-        currentStamina = Mathf.Clamp(currentStamina, 0f, maxStamina);
+        if (sprintCostPerSecond < 0f) sprintCostPerSecond = 0f;
+        if (regenPerSecond < 0f) regenPerSecond = 0f;
+        if (regenDelay < 0f) regenDelay = 0f;
+        if (exhaustedRecoveryThreshold < 0f) exhaustedRecoveryThreshold = 0f;
+        if (exhaustedRecoveryThreshold > maxStamina) exhaustedRecoveryThreshold = maxStamina;
     }
 }

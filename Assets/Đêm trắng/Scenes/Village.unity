@@ -153,9 +153,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GameStateMachine
   morningDuration: 0
-  dayDuration: 180
-  duskDuration: 60
-  nightDuration: 180
+  dayDuration: 10
+  duskDuration: 10
+  nightDuration: 10
   summaryDuration: 0
   autoStart: 1
 --- !u!4 &3869691
@@ -368,6 +368,7 @@ GameObject:
   - component: {fileID: 74663033}
   - component: {fileID: 74663034}
   - component: {fileID: 74663035}
+  - component: {fileID: 74663036}
   m_Layer: 0
   m_Name: An
   m_TagString: Untagged
@@ -514,11 +515,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::StaminaSystem
   maxStamina: 100
-  currentStamina: 100
-  drainRate: 18
-  regenRate: 15
+  sprintCostPerSecond: 15
+  regenPerSecond: 20
   regenDelay: 1
-  minStaminaToStartSprint: 10
+  exhaustedRecoveryThreshold: 15
 --- !u!114 &74663034
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -551,6 +551,19 @@ MonoBehaviour:
     m_Bits: 4294967295
   checkOriginOffset: {x: 0, y: 1, z: 0}
   maxOverlapResults: 16
+--- !u!114 &74663036
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 74663026}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8a3a171f1dcfe7743a6f3d22457b6e98, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerSaveHandler
+  saveId: Player_An
 --- !u!1 &231155161
 GameObject:
   m_ObjectHideFlags: 0
@@ -763,6 +776,8 @@ GameObject:
   m_Component:
   - component: {fileID: 333105771}
   - component: {fileID: 333105770}
+  - component: {fileID: 333105772}
+  - component: {fileID: 333105773}
   m_Layer: 0
   m_Name: DebugPhaseLogger
   m_TagString: Untagged
@@ -797,6 +812,31 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &333105772
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 333105769}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e64144eda48cf084ebc75218e414879f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::DebugSaveTester
+  targetSaveHandler: {fileID: 74663036}
+--- !u!114 &333105773
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 333105769}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 467a60c9e4c0e4b4ca59d7e532409490, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::DebugPhaseControl
 --- !u!1 &796929271
 GameObject:
   m_ObjectHideFlags: 0
